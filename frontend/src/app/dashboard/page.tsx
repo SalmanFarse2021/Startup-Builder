@@ -27,19 +27,27 @@ function DashboardContent() {
     const pdfZipContainerRef = useRef<HTMLDivElement>(null);
 
     const handleDownloadPDF = async () => {
-        if (!selectedArtifact || !artifactRef.current) return;
+        if (!selectedArtifact) return;
 
         try {
+            // Find the index to get the corresponding hidden light-mode element
+            const index = artifacts.findIndex(a => a === selectedArtifact);
+            const element = document.getElementById(`pdf-hidden-${index}`);
+
+            if (!element) {
+                console.error("PDF Element not found");
+                return;
+            }
+
             // Dynamically import html2pdf to avoid SSR issues
             // @ts-ignore
             const html2pdf = (await import('html2pdf.js')).default;
 
-            const element = artifactRef.current;
             const opt = {
                 margin: [10, 10] as [number, number],
                 filename: `${selectedArtifact.title.replace(/\s+/g, '_')}.pdf`,
                 image: { type: 'jpeg' as const, quality: 0.98 },
-                html2canvas: { scale: 2, useCORS: true },
+                html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
                 jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const }
             };
 
@@ -63,17 +71,23 @@ function DashboardContent() {
                 const artifact = artifacts[i];
                 const element = document.getElementById(`pdf-hidden-${i}`);
                 console.log(`Processing artifact ${i}: ${artifact.title}`, element);
+
                 if (element) {
                     const opt = {
                         margin: [10, 10] as [number, number],
                         filename: `${artifact.title.replace(/\s+/g, '_')}.pdf`,
                         image: { type: 'jpeg' as const, quality: 0.98 },
-                        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#020617' },
+                        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false },
                         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const }
                     };
-                    // Use .output('arraybuffer') instead of .outputPdf()
-                    const pdfBuffer = await html2pdf().set(opt).from(element).output('arraybuffer');
-                    zip.file(`${artifact.title.replace(/\s+/g, '_')}.pdf`, pdfBuffer);
+
+                    try {
+                        // Use .output('blob') for better compatibility with JSZip
+                        const pdfBlob = await html2pdf().set(opt).from(element).output('blob');
+                        zip.file(`${artifact.title.replace(/\s+/g, '_')}.pdf`, pdfBlob);
+                    } catch (pdfErr) {
+                        console.error(`Error generating PDF for ${artifact.title}`, pdfErr);
+                    }
                 } else {
                     console.warn(`Element pdf-hidden-${i} not found`);
                 }
@@ -91,7 +105,7 @@ function DashboardContent() {
 
         } catch (e) {
             console.error("PDF Zip Error", e);
-            alert("Failed to generate PDF Zip");
+            alert("Failed to generate PDF Zip: " + (e instanceof Error ? e.message : String(e)));
         } finally {
             setLoadingAction(null);
         }
@@ -276,37 +290,13 @@ function DashboardContent() {
                             {loadingAction === "github" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Github className="w-4 h-4" />}
                             Push to Git
                         </button>
-                        <button
-                            onClick={async () => {
-                                if (!projectId) return;
-                                setLoadingAction("zip");
-                                try {
-                                    const blob = await api.exportZip(projectId);
-                                    const url = URL.createObjectURL(blob);
-                                    const a = document.createElement('a');
-                                    a.href = url;
-                                    a.download = `project-${projectId}.zip`;
-                                    document.body.appendChild(a);
-                                    a.click();
-                                    document.body.removeChild(a);
-                                    URL.revokeObjectURL(url);
-                                } catch (e) {
-                                    alert("Failed to download zip");
-                                } finally {
-                                    setLoadingAction(null);
-                                }
-                            }}
-                            disabled={loadingAction === "zip"}
-                            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium transition-colors shadow-lg shadow-indigo-500/20 flex items-center gap-2 disabled:opacity-50"
-                        >
-                            {loadingAction === "zip" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download Zip
-                        </button>
+
                         <button
                             onClick={handleDownloadPDFZip}
                             disabled={loadingAction === "pdf_zip"}
                             className="px-4 py-2 rounded-lg bg-pink-600 hover:bg-pink-500 text-sm font-medium transition-colors shadow-lg shadow-pink-500/20 flex items-center gap-2 disabled:opacity-50"
                         >
-                            {loadingAction === "pdf_zip" ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />} PDF Zip
+                            {loadingAction === "pdf_zip" ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />} Download PDF Zip
                         </button>
                     </div>
                 </header>
@@ -462,10 +452,35 @@ function DashboardContent() {
                 </AnimatePresence>
 
                 {/* Hidden Off-screen Container for PDF Generation */}
-                <div style={{ position: 'absolute', left: '-9999px', top: 0, width: '800px' }}>
+                <div style={{ position: 'fixed', left: 0, top: 0, width: '800px', zIndex: -50, opacity: 0, pointerEvents: 'none' }}>
                     {artifacts.map((file, i) => (
-                        <div key={`pdf-hidden-${i}`} id={`pdf-hidden-${i}`} className="p-8 bg-[#020617] text-[#cbd5e1]">
-                            <div className="prose prose-invert max-w-none prose-pre:bg-[#0f172a] prose-pre:border prose-pre:border-[#1e293b] prose-headings:text-[#a5b4fc] prose-p:text-[#cbd5e1] prose-strong:text-[#818cf8] prose-em:text-[#c084fc] prose-ul:list-disc prose-ul:text-[#cbd5e1] prose-li:marker:text-[#6366f1] prose-code:text-[#fcd34d] p-4">
+                        <div
+                            key={`pdf-hidden-${i}`}
+                            id={`pdf-hidden-${i}`}
+                            style={{
+                                padding: '40px',
+                                backgroundColor: '#ffffff',
+                                color: '#0f172a',
+                                fontFamily: 'sans-serif'
+                            }}
+                        >
+                            <div style={{
+                                maxWidth: '100%',
+                                lineHeight: '1.6'
+                            }}>
+                                <style>{`
+                                    #pdf-hidden-${i} h1, #pdf-hidden-${i} h2, #pdf-hidden-${i} h3 { color: #0f172a; font-weight: bold; margin-top: 1.5em; margin-bottom: 0.5em; }
+                                    #pdf-hidden-${i} h1 { font-size: 2.25em; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.3em; }
+                                    #pdf-hidden-${i} h2 { font-size: 1.5em; }
+                                    #pdf-hidden-${i} p { margin-bottom: 1em; color: #334155; }
+                                    #pdf-hidden-${i} ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 1em; }
+                                    #pdf-hidden-${i} li { margin-bottom: 0.5em; color: #334155; }
+                                    #pdf-hidden-${i} strong { color: #0f172a; font-weight: 700; }
+                                    #pdf-hidden-${i} code { background-color: #f1f5f9; padding: 0.2em 0.4em; border-radius: 4px; font-family: monospace; font-size: 0.9em; color: #0f172a; }
+                                    #pdf-hidden-${i} pre { background-color: #f8fafc; padding: 1em; border-radius: 8px; overflow-x: auto; border: 1px solid #e2e8f0; }
+                                    #pdf-hidden-${i} pre code { background-color: transparent; padding: 0; color: #0f172a; }
+                                    #pdf-hidden-${i} blockquote { border-left: 4px solid #e2e8f0; padding-left: 1em; color: #64748b; font-style: italic; }
+                                `}</style>
                                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
                                     {file.content}
                                 </ReactMarkdown>
